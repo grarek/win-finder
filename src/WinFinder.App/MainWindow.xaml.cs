@@ -73,6 +73,9 @@ public sealed partial class MainWindow : Window, IBrowserHost, INotifyPropertyCh
 
         Activated += (_, e) =>
         {
+            if (RenameTrace.Enabled)
+                RenameTrace.Log($"window {e.WindowActivationState}" +
+                    (e.WindowActivationState == WindowActivationState.Deactivated ? $" (foreground now: {RenameTrace.ForegroundApp(Hwnd)})" : ""));
             if (e.WindowActivationState != WindowActivationState.Deactivated)
             {
                 AppServices.FileOps.OwnerWindow = Hwnd;

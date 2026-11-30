@@ -155,6 +155,7 @@ public sealed partial class FolderContents : ObservableObject, IDisposable
     /// <summary>Replaces the collection with a sorted snapshot, reusing existing row view models.</summary>
     private void Publish(List<FileEntry> entries)
     {
+        TraceIfRenaming($"relisted ({entries.Count} items): every row is rebuilt");
         var sorted = new List<FileEntry>(entries);
         sorted.Sort(CurrentComparer());
 
@@ -183,6 +184,7 @@ public sealed partial class FolderContents : ObservableObject, IDisposable
 
     private void Resort()
     {
+        TraceIfRenaming("re-sorted: every row is rebuilt");
         var list = Items.ToList();
         var cmp = CurrentComparer();
         list.Sort((a, b) => cmp.Compare(a.Entry, b.Entry));
@@ -196,7 +198,11 @@ public sealed partial class FolderContents : ObservableObject, IDisposable
         if (!Location.IsFolder) return;
         _watcher = new FolderWatcher(Location.Path);
         _watcher.Changed += changes => AppServices.Dispatcher.TryEnqueue(() => Apply(changes));
-        _watcher.Overflowed += () => AppServices.Dispatcher.TryEnqueue(() => _ = LoadAsync());
+        _watcher.Overflowed += () => AppServices.Dispatcher.TryEnqueue(() =>
+        {
+            if (RenameTrace.Enabled) RenameTrace.Log($"{Location.Path}: watcher overflowed or failed; reloading");
+            _ = LoadAsync();
+        });
     }
 
     private void Apply(IReadOnlyList<FolderChange> changes)
@@ -204,6 +210,7 @@ public sealed partial class FolderContents : ObservableObject, IDisposable
         if (_disposed) return;
         foreach (var c in changes)
         {
+            TraceIfRenaming($"watcher reported {c.Kind} {c.FullPath}{(c.OldFullPath is null ? "" : $" (was {c.OldFullPath})")}");
             switch (c.Kind)
             {
                 case ChangeKind.Created:
@@ -232,7 +239,8 @@ public sealed partial class FolderContents : ObservableObject, IDisposable
                         var e = FileEntry.TryFromPath(c.FullPath);
                         if (e is null) { Remove(c.FullPath); break; }
                         vm.Entry = e;
-                        if (SortKey is SortKey.Modified or SortKey.Size)
+                        // Don't move a row that's being renamed: rebuilding it would close the rename box.
+                        if (SortKey is SortKey.Modified or SortKey.Size && !vm.IsRenaming)
                         {
                             Items.Remove(vm);
                             _byPath.Remove(vm.Path);
@@ -267,6 +275,11 @@ public sealed partial class FolderContents : ObservableObject, IDisposable
         Items.Remove(vm);
         _byPath.Remove(path);
         OnPropertyChanged(nameof(ShowEmptyHint));
+    }
+
+    private void TraceIfRenaming(string what)
+    {
+        if (RenameTrace.Enabled && Items.Any(i => i.IsRenaming)) RenameTrace.Log($"{Location.Path}: {what}");
     }
 
     private void InsertSorted(FileItemViewModel vm)

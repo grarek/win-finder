@@ -95,6 +95,12 @@ public sealed partial class FileItemViewModel : ObservableObject
 
     public bool IsNotRenaming => !IsRenaming;
 
+    partial void OnIsRenamingChanged(bool value)
+    {
+        if (RenameTrace.Enabled)
+            RenameTrace.Log($"{(value ? "START" : "END  ")} rename of {Path} (by {RenameTrace.Callers()})");
+    }
+
     [ObservableProperty]
     private string _renameText = "";
 

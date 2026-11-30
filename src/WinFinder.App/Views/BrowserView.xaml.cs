@@ -478,7 +478,13 @@ public sealed partial class BrowserView : UserControl
     private void RenameBox_Loaded(object sender, RoutedEventArgs e)
     {
         if (sender is not TextBox box || box.DataContext is not FileItemViewModel item) return;
-        box.Focus(FocusState.Programmatic);
+        bool focused = box.Focus(FocusState.Programmatic);
+        if (RenameTrace.Enabled)
+        {
+            RenameTrace.Log($"box loaded for {item.Name}; took focus: {focused}; focus is on {RenameTrace.Describe(FocusManager.GetFocusedElement(XamlRoot))}");
+            box.LosingFocus -= RenameBox_LosingFocusTrace;
+            box.LosingFocus += RenameBox_LosingFocusTrace;
+        }
         // Like Finder: select the name without its extension.
         int stem = item.IsFolder ? item.Name.Length : Path.GetFileNameWithoutExtension(item.Name).Length;
         box.Select(0, stem > 0 ? stem : item.Name.Length);
@@ -501,13 +507,37 @@ public sealed partial class BrowserView : UserControl
         }
     }
 
-    private async void RenameBox_LostFocus(object sender, RoutedEventArgs e)
+    private static void RenameBox_LosingFocusTrace(UIElement sender, LosingFocusEventArgs e)
     {
-        if (sender is TextBox box && box.DataContext is FileItemViewModel { IsRenaming: true } item)
+        if ((sender as FrameworkElement)?.DataContext is not FileItemViewModel { IsRenaming: true } item) return;
+        RenameTrace.Log($"box for {item.Name} losing focus to {RenameTrace.Describe(e.NewFocusedElement)} " +
+            $"(state {e.FocusState}, device {e.InputDevice}, direction {e.Direction}, box loaded: {((FrameworkElement)sender).IsLoaded})");
+    }
+
+    private void RenameBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is not TextBox box || box.DataContext is not FileItemViewModel { IsRenaming: true } item) return;
+        if (RenameTrace.Enabled)
+            RenameTrace.Log($"box for {item.Name} lost focus; foreground app: {RenameTrace.ForegroundApp(_host.Hwnd)}; box loaded: {box.IsLoaded}");
+        item.RenameText = box.Text;
+        // The box also loses focus when the list rebuilds its row (a refresh, a re-sort, or a change
+        // the folder watcher reported). That isn't clicking away: the row's new box picks up the
+        // rename. Wait for the rebuild to settle before deciding.
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, async () =>
         {
-            item.RenameText = box.Text;
+            if (!item.IsRenaming) return;
+            if (XamlRoot is not null && FocusManager.GetFocusedElement(XamlRoot) is TextBox { DataContext: var focused } &&
+                ReferenceEquals(focused, item))
+                return; // the rebuilt row's box already has focus
+            if (!box.IsLoaded)
+            {
+                // Torn down with its row. Keep renaming if the item is still there (its new box
+                // takes focus when it loads); drop it if the item itself went away.
+                if (!Directory.Exists(item.Path) && !File.Exists(item.Path)) Tab.CancelRename(item);
+                return;
+            }
             await Tab.CommitRenameAsync(item);
-        }
+        });
     }
 
     // ----- drag and drop -----------------------------------------------------------------------

@@ -506,6 +506,10 @@ public sealed partial class BrowserTabViewModel : ObservableObject, IDisposable
         if (!item.IsRenaming) return;
         item.IsRenaming = false;
         string newName = item.RenameText.Trim();
+        if (RenameTrace.Enabled)
+            RenameTrace.Log(newName.Length == 0 || newName == item.Name
+                ? $"commit of {item.Name}: name unchanged, nothing to do"
+                : $"commit of {item.Name}: renaming to {newName}");
         if (newName.Length == 0 || newName == item.Name) return;
         if (newName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return;
 
